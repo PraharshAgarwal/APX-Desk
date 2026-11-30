@@ -94,12 +94,12 @@ export default function FinancePage() {
           </div>
           <div className="stat-card">
             <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8 }}>Net Balance</div>
-            <div style={{ fontFamily: 'var(--font-head)', fontSize: 22, fontWeight: 800, color: Number(balance.current_balance) < 0 ? '#dc2626' : '#059669' }}>
+            <div style={{ fontFamily: 'var(--font-head)', fontSize: 22, fontWeight: 800, color: Number(balance.current_balance) > 0 ? '#dc2626' : '#059669' }}>
               ₹{Number(balance.current_balance).toLocaleString('en-IN')}
             </div>
             <div style={{ marginTop: 10 }}>
               <div className="progress-bar">
-                <div className="progress-fill green" style={{ width: `${Math.min(100, (Number(balance.total_credits) / Math.max(Number(balance.credit_limit), 1)) * 100)}%` }} />
+                <div className="progress-fill green" style={{ width: `${Math.min(100, Math.max(0, Number(balance.current_balance)) / Math.max(Number(balance.credit_limit), 1) * 100)}%` }} />
               </div>
               <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>₹{Number(balance.available_credit).toLocaleString('en-IN')} available</div>
             </div>
@@ -123,12 +123,12 @@ export default function FinancePage() {
                   <div style={{ fontWeight: 600, fontSize: 13, color: '#1a1d23' }}>{b.business_name}</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
                     <span style={{ fontSize: 11, color: '#9ca3af' }}>Balance</span>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: Number(b.current_balance) < 0 ? '#dc2626' : '#059669' }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: Number(b.current_balance) > 0 ? '#dc2626' : '#059669' }}>
                       ₹{Number(b.current_balance).toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="progress-bar" style={{ marginTop: 6 }}>
-                    <div className="progress-fill green" style={{ width: `${Math.min(100, (Number(b.total_credits) / Math.max(Number(b.credit_limit), 1)) * 100)}%` }} />
+                    <div className="progress-fill green" style={{ width: `${Math.min(100, Math.max(0, Number(b.current_balance)) / Math.max(Number(b.credit_limit), 1) * 100)}%` }} />
                   </div>
                 </div>
               ))}

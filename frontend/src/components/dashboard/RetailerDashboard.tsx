@@ -28,7 +28,7 @@ export default function RetailerDashboard() {
   const invoices: Invoice[] = (invoicesData || []).slice(0, 4);
 
   const creditUsedPct   = balance
-    ? Math.min(100, (Math.abs(Number(balance.current_balance)) / Math.max(Number(balance.credit_limit), 1)) * 100)
+    ? Math.min(100, Math.max(0, Number(balance.current_balance)) / Math.max(Number(balance.credit_limit), 1) * 100)
     : 0;
   const barClass        = creditUsedPct > 80 ? 'alert' : creditUsedPct > 60 ? 'warn' : 'ok';
 

@@ -167,7 +167,7 @@ export default function AdminDashboard() {
             </div>
             <div className="card-section-sm">
               {businesses.map((b) => {
-                const used  = Number(b.credit_limit) > 0 ? Math.min(100, (Math.abs(Number(b.current_balance)) / Number(b.credit_limit)) * 100) : 0;
+                const used  = Number(b.credit_limit) > 0 ? Math.min(100, Math.max(0, Number(b.current_balance)) / Number(b.credit_limit) * 100) : 0;
                 const color = used > 85 ? 'alert' : used > 60 ? 'warn' : 'ok';
                 return (
                   <div key={b.business_id} style={{ marginBottom: 12 }}>

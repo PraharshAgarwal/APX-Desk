@@ -122,7 +122,7 @@ export default function SalesDashboard() {
                 ? <tr><td colSpan={4} className="empty-cell">No accounts assigned</td></tr>
                 : accounts.slice(0, 6).map((a) => {
                   const used    = Number(a.credit_limit) > 0
-                    ? Math.min(100, (Math.abs(Number(a.current_balance)) / Number(a.credit_limit)) * 100)
+                    ? Math.min(100, Math.max(0, Number(a.current_balance)) / Number(a.credit_limit) * 100)
                     : 0;
                   const isAtRisk = used > 85;
                   const barClass = isAtRisk ? 'alert' : used > 60 ? 'warn' : 'ok';
@@ -132,7 +132,7 @@ export default function SalesDashboard() {
                         <div style={{ fontWeight: 600, fontSize: 13 }}>{a.business_name}</div>
                         {isAtRisk && <span className="risk-tag"><Icons.AlertTriangle size={10} color="#dc2626" /> At risk</span>}
                       </td>
-                      <td style={{ fontWeight: 700, color: Number(a.current_balance) < 0 ? '#dc2626' : '#059669' }}>
+                      <td style={{ fontWeight: 700, color: Number(a.current_balance) > 0 ? '#dc2626' : '#059669' }}>
                         ₹{Math.abs(Number(a.current_balance)).toLocaleString('en-IN')}
                       </td>
                       <td>

@@ -62,7 +62,7 @@ export default function AnalyticsPage() {
   }, {});
 
   // Top retailers by outstanding
-  const topRetailers = [...retailers].sort((a, b) => Number(b.current_balance) - Number(a.current_balance)).slice(0, 5);
+  const topRetailers = [...retailers].filter((r: any) => r.is_active).sort((a, b) => Number(b.current_balance) - Number(a.current_balance)).slice(0, 5);
 
   // Monthly order trend (last 6 months)
   const now = new Date();
@@ -154,7 +154,7 @@ export default function AnalyticsPage() {
               {topRetailers.length === 0
                 ? <tr key="empty"><td colSpan={3} style={{ textAlign: 'center', padding: 30, color: '#9ca3af' }}>No data</td></tr>
                 : topRetailers.map(r => {
-                  const pct = Number(r.credit_limit) > 0 ? Math.min(100, (Number(r.current_balance) / Number(r.credit_limit)) * 100) : 0;
+                  const pct = Number(r.credit_limit) > 0 ? Math.min(100, Math.max(0, Number(r.current_balance)) / Number(r.credit_limit) * 100) : 0;
                   return (
                     <tr key={r.id || r.business_id}>
                       <td style={{ fontWeight: 600 }}>{r.business_name}</td>

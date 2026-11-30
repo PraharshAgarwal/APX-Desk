@@ -22,6 +22,7 @@ export default function PlaceOrderPage() {
   const [brandFilter, setBrandFilter] = useState('');
   const [notes, setNotes] = useState('');
   const [done, setDone] = useState('');
+  const [creditConfirm, setCreditConfirm] = useState(false);
 
   const { data: prodsData, isLoading } = useQuery({
     queryKey: ['products-catalog'],
@@ -31,6 +32,18 @@ export default function PlaceOrderPage() {
     queryKey: ['businesses-order'],
     queryFn: async () => (await api.get('/businesses')).data?.data ?? [],
     enabled: !isRetailer,
+  });
+
+  // Fetch credit data for selected business (or retailer's own)
+  const creditBizId = bizId || (isRetailer ? user?.businessId : '') || '';
+  const { data: creditData } = useQuery({
+    queryKey: ['retailer-detail', creditBizId],
+    queryFn: async () => {
+      const res = await api.get(`/businesses/${creditBizId}`);
+      return (res.data?.data?.balance ?? null) as { credit_limit: number; available_credit: number; current_balance: number } | null;
+    },
+    enabled: !!creditBizId,
+    staleTime: 30_000,
   });
 
   const prods: any[] = prodsData ?? [];
@@ -75,13 +88,24 @@ export default function PlaceOrderPage() {
   const gst = Math.round(sub * GST);
   const total = sub + gst;
 
+  // Credit limit check — computed client-side for real-time warning
+  const creditLimit = Number(creditData?.credit_limit ?? 0);
+  const availableCredit = Number(creditData?.available_credit ?? 0);
+  const willExceedCredit = creditLimit > 0 && cart.length > 0 && total > availableCredit;
+
   const mutation = useMutation({
-    mutationFn: () => api.post('/orders', { business_id: bizId, items: cart.map(c => ({ product_id: c.productId, quantity: c.qty })), notes }),
+    mutationFn: (bypass: boolean) => api.post('/orders', {
+      business_id: bizId,
+      items: cart.map(c => ({ product_id: c.productId, quantity: c.qty })),
+      notes,
+      bypassCreditCheck: bypass,
+    }),
     onSuccess: (res) => {
       setDone(res.data?.data?.order_number || 'new order');
-      clear(); setNotes('');
+      clear(); setNotes(''); setCreditConfirm(false);
       if (!isRetailer) setBizId('');
       qc.invalidateQueries({ queryKey: ['orders'] });
+      qc.invalidateQueries({ queryKey: ['retailer-detail', creditBizId] });
     },
   });
 
@@ -104,7 +128,7 @@ export default function PlaceOrderPage() {
       {!isRetailer && (
         <div style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 18px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Ordering for:</span>
-          <select className="form-input" value={bizId} onChange={e => setBizId(e.target.value)} style={{ maxWidth: 300 }}>
+          <select className="form-input" value={bizId} onChange={e => { setBizId(e.target.value); setCreditConfirm(false); }} style={{ maxWidth: 300 }}>
             <option value="">Select retailer / business…</option>
             {bizs.map((b: any, i: number) => <option key={b.id ?? String(i)} value={b.id}>{b.name}{b.city ? ` — ${b.city}` : ''}</option>)}
           </select>
@@ -291,7 +315,34 @@ export default function PlaceOrderPage() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: 17, fontFamily: 'var(--font-head)', color: '#059669', marginTop: 6 }}>
                       <span>Total</span><span>{fmt(total)}</span>
                     </div>
+                    {/* Available credit row */}
+                    {creditLimit > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginTop: 6, color: willExceedCredit ? '#dc2626' : '#6b7280' }}>
+                        <span>Available credit</span>
+                        <span style={{ fontWeight: 600 }}>{fmt(availableCredit)}</span>
+                      </div>
+                    )}
                   </div>
+
+                  {/* ── Credit limit warning banner ── */}
+                  {willExceedCredit && (
+                    <div style={{
+                      marginTop: 12, padding: '10px 12px', borderRadius: 8,
+                      background: '#fffbeb', border: '1.5px solid #f59e0b',
+                      display: 'flex', gap: 8, alignItems: 'flex-start',
+                    }}>
+                      <span style={{ fontSize: 16, flexShrink: 0 }}>⚠️</span>
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: '#92400e', marginBottom: 2 }}>
+                          Credit limit exceeded
+                        </div>
+                        <div style={{ fontSize: 11, color: '#78350f', lineHeight: 1.5 }}>
+                          This order ({fmt(total)}) exceeds the available credit of {fmt(availableCredit)}.
+                          You can still proceed — the order will be placed with a credit override.
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Notes */}
                   <div className="field-group" style={{ marginTop: 14 }}>
@@ -300,13 +351,53 @@ export default function PlaceOrderPage() {
                       placeholder="Delivery instructions…" style={{ resize: 'vertical' }} />
                   </div>
 
-                  {/* Place order */}
-                  <button className="btn-primary"
-                    style={{ width: '100%', justifyContent: 'center', marginTop: 12, opacity: (bizId && cart.length > 0) ? 1 : 0.55 }}
-                    disabled={!bizId || cart.length === 0 || mutation.isPending}
-                    onClick={() => mutation.mutate()}>
-                    {mutation.isPending ? 'Placing…' : `Place Order · ${fmt(total)}`}
-                  </button>
+                  {/* Place order — 2-step confirm when credit exceeded */}
+                  {willExceedCredit && !creditConfirm ? (
+                    <button
+                      style={{
+                        width: '100%', justifyContent: 'center', marginTop: 12,
+                        padding: '10px 0', borderRadius: 8, cursor: 'pointer',
+                        fontWeight: 700, fontSize: 13, border: '1.5px solid #f59e0b',
+                        background: '#fffbeb', color: '#92400e',
+                        display: 'flex', alignItems: 'center', gap: 6,
+                      }}
+                      disabled={!bizId || cart.length === 0 || mutation.isPending}
+                      onClick={() => setCreditConfirm(true)}
+                    >
+                      ⚠️ Place Order Anyway · {fmt(total)}
+                    </button>
+                  ) : willExceedCredit && creditConfirm ? (
+                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 11, fontWeight: 600, color: '#92400e', textAlign: 'center' }}>
+                        Confirm credit override?
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          style={{ flex: 1, padding: '9px 0', borderRadius: 8, border: '1px solid var(--border)', background: '#f9fafb', color: '#374151', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
+                          onClick={() => setCreditConfirm(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          style={{
+                            flex: 1, padding: '9px 0', borderRadius: 8, border: 'none',
+                            background: '#f59e0b', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+                          }}
+                          disabled={mutation.isPending}
+                          onClick={() => mutation.mutate(true)}
+                        >
+                          {mutation.isPending ? 'Placing…' : 'Yes, Place Order'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button className="btn-primary"
+                      style={{ width: '100%', justifyContent: 'center', marginTop: 12, opacity: (bizId && cart.length > 0) ? 1 : 0.55 }}
+                      disabled={!bizId || cart.length === 0 || mutation.isPending}
+                      onClick={() => mutation.mutate(false)}>
+                      {mutation.isPending ? 'Placing…' : `Place Order · ${fmt(total)}`}
+                    </button>
+                  )}
 
                   {!bizId && !isRetailer && <div className="field-error" style={{ marginTop: 8 }}>Select a business above.</div>}
                   {mutation.isError && (

@@ -9,6 +9,8 @@ import { useToast } from '@/hooks/useToast';
 
 interface OrderItem { productId: string; quantity: number; productName: string; sku: string; unitPrice: number; manufacturer: string; }
 
+const fmt = (n: number) => '₹' + Number(n).toLocaleString('en-IN');
+
 export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const { user, primaryRole } = useAuthStore();
@@ -20,6 +22,7 @@ export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
   const [notes, setNotes] = useState('');
   const [selectedProduct, setSelectedProduct] = useState('');
   const [qty, setQty] = useState(1);
+  const [creditConfirm, setCreditConfirm] = useState(false);
 
   const { data: businesses } = useQuery({
     queryKey: ['businesses-list'],
@@ -37,19 +40,40 @@ export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
     queryFn: async () => (await api.get('/products')).data.data,
   });
 
+  // Fetch credit data for selected business
+  const creditBizId = businessId;
+  const { data: creditData } = useQuery({
+    queryKey: ['retailer-detail', creditBizId],
+    queryFn: async () => {
+      const res = await api.get(`/businesses/${creditBizId}`);
+      return (res.data?.data?.balance ?? null) as { credit_limit: number; available_credit: number; current_balance: number } | null;
+    },
+    enabled: !!creditBizId,
+    staleTime: 30_000,
+  });
+
   const products: any[] = productsData || [];
   const warehouses: any[] = warehousesData || [];
 
   const toast = useToast();
 
+  const total = items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+
+  // Credit check
+  const creditLimit = Number(creditData?.credit_limit ?? 0);
+  const availableCredit = Number(creditData?.available_credit ?? 0);
+  const willExceedCredit = creditLimit > 0 && items.length > 0 && total > availableCredit;
+
   const createMutation = useMutation({
-    mutationFn: async () => (await api.post('/orders', {
+    mutationFn: async (bypass: boolean) => (await api.post('/orders', {
       businessId, warehouseId,
       items: items.map(i => ({ productId: i.productId, quantity: i.quantity })),
       notes,
+      bypassCreditCheck: bypass,
     })).data,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['orders'] });
+      qc.invalidateQueries({ queryKey: ['retailer-detail', creditBizId] });
       toast.success('Order placed successfully');
       onClose();
     },
@@ -74,8 +98,6 @@ export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
     setItems(items.map(i => i.productId === productId ? { ...i, quantity: newQty } : i));
   };
 
-  const total = items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-
   return (
     <Modal
       title="New Order"
@@ -85,17 +107,49 @@ export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
         <>
           <span style={{ fontSize: 13, color: '#6b7280', marginRight: 'auto' }}>
             {items.length} item{items.length !== 1 ? 's' : ''}
-            {total > 0 && <> · <strong style={{ color: '#059669' }}>₹{total.toLocaleString('en-IN')}</strong></>}
+            {total > 0 && <> · <strong style={{ color: willExceedCredit ? '#d97706' : '#059669' }}>{fmt(total)}</strong></>}
           </span>
           <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={() => createMutation.mutate()}
-            disabled={!businessId || !warehouseId || items.length === 0 || createMutation.isPending}>
-            {createMutation.isPending ? 'Placing…' : 'Place Order'}
-          </button>
+
+          {/* 2-step confirm when exceeding credit */}
+          {willExceedCredit && !creditConfirm ? (
+            <button
+              style={{
+                padding: '8px 16px', borderRadius: 8, border: '1.5px solid #f59e0b',
+                background: '#fffbeb', color: '#92400e', fontWeight: 700, fontSize: 13,
+                cursor: 'pointer',
+              }}
+              disabled={!businessId || !warehouseId || items.length === 0 || createMutation.isPending}
+              onClick={() => setCreditConfirm(true)}
+            >
+              ⚠️ Place Anyway
+            </button>
+          ) : willExceedCredit && creditConfirm ? (
+            <>
+              <button
+                style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border)', background: '#f9fafb', color: '#374151', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
+                onClick={() => setCreditConfirm(false)}
+              >
+                Back
+              </button>
+              <button
+                style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#f59e0b', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+                disabled={createMutation.isPending}
+                onClick={() => createMutation.mutate(true)}
+              >
+                {createMutation.isPending ? 'Placing…' : 'Confirm Override'}
+              </button>
+            </>
+          ) : (
+            <button className="btn-primary" onClick={() => createMutation.mutate(false)}
+              disabled={!businessId || !warehouseId || items.length === 0 || createMutation.isPending}>
+              {createMutation.isPending ? 'Placing…' : 'Place Order'}
+            </button>
+          )}
         </>
       }>
 
-      {/* Warehouse selector — required for inventory reservation on confirm */}
+      {/* Warehouse selector */}
       <div className="field-group">
         <label className="field-label">Fulfilling Warehouse <span style={{ color: '#dc2626' }}>*</span></label>
         <select className="form-input" value={warehouseId} onChange={e => setWarehouseId(e.target.value)}>
@@ -111,12 +165,39 @@ export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
       {role !== 'retailer' && (
         <div className="field-group">
           <label className="field-label">Business / Retailer</label>
-          <select className="form-input" value={businessId} onChange={e => setBusinessId(e.target.value)}>
+          <select className="form-input" value={businessId} onChange={e => { setBusinessId(e.target.value); setCreditConfirm(false); }}>
             <option value="">Select business…</option>
             {(businesses || []).map((b: any, bi: number) => (
               <option key={b.id ?? String(bi)} value={b.id}>{b.name} {b.city ? `— ${b.city}` : ''}</option>
             ))}
           </select>
+          {/* Credit info row */}
+          {creditData && creditLimit > 0 && (
+            <div style={{ marginTop: 6, fontSize: 11, color: '#6b7280', display: 'flex', gap: 16 }}>
+              <span>Credit limit: <strong>{fmt(creditLimit)}</strong></span>
+              <span style={{ color: Number(creditData.available_credit) < 0 ? '#dc2626' : '#059669' }}>
+                Available: <strong>{fmt(Math.max(0, Number(creditData.available_credit)))}</strong>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Credit limit warning */}
+      {willExceedCredit && (
+        <div style={{
+          padding: '10px 12px', borderRadius: 8, marginBottom: 4,
+          background: '#fffbeb', border: '1.5px solid #f59e0b',
+          display: 'flex', gap: 8, alignItems: 'flex-start',
+        }}>
+          <span style={{ fontSize: 16, flexShrink: 0 }}>⚠️</span>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#92400e', marginBottom: 2 }}>Credit limit exceeded</div>
+            <div style={{ fontSize: 11, color: '#78350f', lineHeight: 1.5 }}>
+              Order total ({fmt(total)}) exceeds available credit ({fmt(availableCredit)}).
+              {creditConfirm && ' Click "Confirm Override" to proceed.'}
+            </div>
+          </div>
         </div>
       )}
 
@@ -126,7 +207,6 @@ export default function CreateOrderModal({ onClose }: { onClose: () => void }) {
         <div style={{ display: 'flex', gap: 8 }}>
           <select className="form-input" value={selectedProduct} onChange={e => setSelectedProduct(e.target.value)} style={{ flex: 1 }}>
             <option value="">Select product…</option>
-            {/* Group by manufacturer so same-named products from different companies are clearly separated */}
             {Object.entries(
               products.reduce((acc: Record<string, any[]>, p: any) => {
                 const mfr = p.manufacturer || 'Generic';

@@ -120,7 +120,7 @@ async function getOrderById(id) {
 // ── Create Order ──────────────────────────────────────────────
 
 async function createOrder(data, user) {
-  const { businessId, warehouseId, items, notes, deliveryAddress, expectedDeliveryDate } = data;
+  const { businessId, warehouseId, items, notes, deliveryAddress, expectedDeliveryDate, bypassCreditCheck } = data;
 
   return withTransaction(async (client) => {
     // Resolve prices, fetch GST rates, compute totals
@@ -164,12 +164,17 @@ async function createOrder(data, user) {
 
     // ── Credit limit check ──────────────────────────────────────
     // Validate against TOTAL (inc. GST) before any DB write.
+    // bypassCreditCheck = true is sent by the frontend when the user
+    // explicitly acknowledges the warning and chooses to proceed anyway.
     const creditCheck = await checkCreditLimit(businessId, totalAmount);
-    if (!creditCheck.allowed) {
+    if (!creditCheck.allowed && !bypassCreditCheck) {
       const err = new Error(creditCheck.reason);
       err.statusCode = 422;
       err.code = 'CREDIT_LIMIT_EXCEEDED';
       throw err;
+    }
+    if (!creditCheck.allowed && bypassCreditCheck) {
+      logger.warn(`Credit limit overridden for business ${businessId}: order total ${totalAmount}, available ${creditCheck.availableCredit ?? 'N/A'}`);
     }
 
     // Create order with correct financial breakdown

@@ -71,18 +71,21 @@ async function getRetailerDetail(businessId) {
     [businessId]
   );
 
-  // Balance
+  // Balance — subquery ensures one row is always returned (even with zero ledger activity)
   const balRes = await query(
     `SELECT
        b.credit_limit,
-       COALESCE(SUM(CASE WHEN cl.type='debit' THEN cl.amount ELSE 0 END),0) AS total_debits,
-       COALESCE(SUM(CASE WHEN cl.type='credit' THEN cl.amount ELSE 0 END),0) AS total_credits,
-       COALESCE(SUM(CASE WHEN cl.type='debit' THEN cl.amount ELSE 0 END),0)
-         - COALESCE(SUM(CASE WHEN cl.type='credit' THEN cl.amount ELSE 0 END),0) AS current_balance
+       COALESCE(SUM(CASE WHEN cl.type='debit'  THEN cl.amount ELSE 0 END), 0) AS total_debits,
+       COALESCE(SUM(CASE WHEN cl.type='credit' THEN cl.amount ELSE 0 END), 0) AS total_credits,
+       COALESCE(SUM(CASE WHEN cl.type='debit'  THEN cl.amount ELSE 0 END), 0)
+         - COALESCE(SUM(CASE WHEN cl.type='credit' THEN cl.amount ELSE 0 END), 0) AS current_balance,
+       b.credit_limit
+         - (COALESCE(SUM(CASE WHEN cl.type='debit'  THEN cl.amount ELSE 0 END), 0)
+            - COALESCE(SUM(CASE WHEN cl.type='credit' THEN cl.amount ELSE 0 END), 0)) AS available_credit
      FROM businesses b
      LEFT JOIN credit_ledger cl ON cl.business_id = b.id
      WHERE b.id = $1
-     GROUP BY b.id`,
+     GROUP BY b.id, b.credit_limit`,
     [businessId]
   );
 
@@ -152,10 +155,14 @@ async function updateProfile(businessId, payload) {
   }
 
   // Auto-derive credit_limit = 5 × security_amount whenever deposit is provided
-  if (payload.security_amount != null && payload.security_amount !== '') {
+  if (payload.security_amount != null && payload.security_amount !== '' && Number(payload.security_amount) > 0) {
     const creditLimit = Number(payload.security_amount) * 5;
     sets.push(`credit_limit = $${idx++}`);
     params.push(creditLimit);
+  } else if (payload.credit_limit != null && payload.credit_limit !== '') {
+    // No security deposit — allow manual credit limit override
+    sets.push(`credit_limit = $${idx++}`);
+    params.push(Number(payload.credit_limit));
   }
 
   // JSONB columns: merge with existing data
@@ -191,4 +198,81 @@ async function listSalesExecutives() {
   return result.rows;
 }
 
-module.exports = { listRetailers, getRetailerDetail, updateProfile, listSalesExecutives };
+
+async function createRetailer(payload) {
+  const {
+    name, type = 'retailer', gstin, phone, alternate_phone, email,
+    district, pan_number, imfs_id_wholesaler, imfs_id_retailer,
+    assigned_sales_executive_id, credit_limit,
+    address, // { street, city, state, pin }
+  } = payload;
+
+  if (!name) throw new Error('Business name is required');
+
+  const result = await query(
+    `INSERT INTO businesses
+       (name, type, gstin, phone, alternate_phone, email,
+        district, pan_number, imfs_id_wholesaler, imfs_id_retailer,
+        assigned_sales_executive_id, credit_limit, address, is_active)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true)
+     RETURNING id, name, type, gstin, phone, email, district, credit_limit, is_active, created_at`,
+    [
+      name,
+      type,
+      gstin || null,
+      phone || null,
+      alternate_phone || null,
+      email || null,
+      district || null,
+      pan_number || null,
+      imfs_id_wholesaler || null,
+      imfs_id_retailer || null,
+      assigned_sales_executive_id || null,
+      credit_limit ? Number(credit_limit) : 0,
+      address ? JSON.stringify(address) : '{}',
+    ]
+  );
+  return result.rows[0];
+}
+
+async function deleteRetailer(businessId) {
+  // Safety check: reject if retailer has any orders
+  const ordersCheck = await query(
+    `SELECT COUNT(*) AS cnt FROM orders WHERE business_id = $1`,
+    [businessId]
+  );
+  if (parseInt(ordersCheck.rows[0].cnt) > 0) {
+    const err = new Error('Cannot delete a retailer that has existing orders. Deactivate instead.');
+    err.statusCode = 409;
+    throw err;
+  }
+
+  // Soft-delete: mark inactive (preserves history), or hard-delete if no history
+  const result = await query(
+    `DELETE FROM businesses WHERE id = $1 AND type IN ('retailer','distributor') RETURNING id, name`,
+    [businessId]
+  );
+  if (result.rows.length === 0) {
+    const err = new Error('Retailer not found or cannot be deleted');
+    err.statusCode = 404;
+    throw err;
+  }
+  return result.rows[0];
+}
+
+async function deactivateRetailer(businessId) {
+  const result = await query(
+    `UPDATE businesses SET is_active = false, updated_at = NOW()
+     WHERE id = $1 AND type IN ('retailer','distributor')
+     RETURNING id, name, is_active`,
+    [businessId]
+  );
+  if (result.rows.length === 0) {
+    const err = new Error('Retailer not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  return result.rows[0];
+}
+
+module.exports = { listRetailers, getRetailerDetail, updateProfile, listSalesExecutives, createRetailer, deleteRetailer, deactivateRetailer };

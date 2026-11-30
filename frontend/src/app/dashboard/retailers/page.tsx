@@ -57,6 +57,10 @@ function LicenceBlock({ title, data }: { title: string; data: Record<string, str
 export default function RetailersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const { primaryRole } = useAuthStore();
+  const isAdmin = primaryRole() === 'admin';
+  const qc = useQueryClient();
 
   const { data: retailersData, isLoading } = useQuery({
     queryKey: ['retailers'],
@@ -75,8 +79,30 @@ export default function RetailersPage() {
       {/* Left Panel */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
         <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '12px 12px 0 0', padding: '14px 16px', borderBottom: 'none' }}>
-          <div style={{ fontFamily: 'var(--font-head)', fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Icons.Store size={15} color="#059669" /> Retailers
+          <div style={{ fontFamily: 'var(--font-head)', fontSize: 15, fontWeight: 700, color: '#1a1d23', marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 7 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Icons.Store size={15} color="#059669" /> Retailers
+              <span style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', background: '#f3f4f6', borderRadius: 6, padding: '2px 8px' }}>
+                {filtered.length}
+              </span>
+            </div>
+            {isAdmin && (
+              <button
+                onClick={() => setShowAddModal(true)}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  fontSize: 11, fontWeight: 700, color: '#fff',
+                  background: '#059669', border: 'none',
+                  padding: '6px 12px', borderRadius: 7, cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M6 2V10M2 6H10" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+                Add Retailer
+              </button>
+            )}
           </div>
           <input className="form-input" placeholder="Search by name or GST…" value={search}
             onChange={e => setSearch(e.target.value)} style={{ fontSize: 12, padding: '7px 12px' }} />
@@ -133,7 +159,7 @@ export default function RetailersPage() {
 
       {/* Right Panel */}
       {selectedId
-        ? <RetailerDetail businessId={selectedId} summaryRow={selected} />
+        ? <RetailerDetail businessId={selectedId} summaryRow={selected} onDeleted={() => setSelectedId(null)} />
         : (
           <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#9ca3af' }}>
             <div style={{ fontFamily: 'var(--font-head)', fontSize: 16, fontWeight: 600 }}>Select a retailer</div>
@@ -141,15 +167,24 @@ export default function RetailersPage() {
           </div>
         )
       }
+      {showAddModal && (
+        <AddRetailerModal
+          onClose={() => setShowAddModal(false)}
+          onCreated={(id: string) => {
+            qc.invalidateQueries({ queryKey: ['retailers'] });
+            setShowAddModal(false);
+            setSelectedId(id);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-/* ── Retailer Detail Panel ─────────────────────────────── */
-function RetailerDetail({ businessId, summaryRow }: { businessId: string; summaryRow: any }) {
+/* ── Retailer Detail Panel ─────────────────────────────────── */
+function RetailerDetail({ businessId, summaryRow, onDeleted }: { businessId: string; summaryRow: any; onDeleted: () => void }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<DetailTab>('overview');
-  const [showCreditModal, setShowCreditModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const { primaryRole } = useAuthStore();
   const isAdmin = primaryRole() === 'admin';
@@ -205,14 +240,10 @@ function RetailerDetail({ businessId, summaryRow }: { businessId: string; summar
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {isAdmin && (
               <button onClick={() => setShowEditModal(true)}
-                style={{ fontSize: 12, fontWeight: 600, color: '#059669', background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '6px 12px', borderRadius: 7, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                style={{ fontSize: 12, fontWeight: 600, color: '#059669', background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '6px 14px', borderRadius: 7, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <Icons.Edit size={12} color="#059669" /> Edit Profile
               </button>
             )}
-            <button onClick={() => setShowCreditModal(true)}
-              style={{ fontSize: 12, fontWeight: 600, color: '#7c3aed', background: '#f5f3ff', border: '1px solid #ede9fe', padding: '6px 12px', borderRadius: 7, cursor: 'pointer' }}>
-              Credit Limit
-            </button>
             <span className={`badge ${profile.is_active ? 'badge-green' : 'badge-red'}`}>{profile.is_active ? 'Active' : 'Inactive'}</span>
           </div>
         </div>
@@ -221,7 +252,11 @@ function RetailerDetail({ businessId, summaryRow }: { businessId: string; summar
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 12, marginTop: 16 }}>
             {[
               { label: 'Credit Limit', value: fmt(balance.credit_limit), color: '#1a1d23' },
-              { label: 'Outstanding', value: fmt(balance.current_balance), color: Number(balance.current_balance) > 0 ? '#dc2626' : '#059669' },
+              {
+                label: 'Outstanding',
+                value: fmt(Math.max(0, Number(balance.current_balance))),
+                color: Number(balance.current_balance) > 0 ? '#dc2626' : '#059669',
+              },
               { label: 'Total Debits', value: fmt(balance.total_debits), color: '#dc2626' },
               { label: 'Total Credits', value: fmt(balance.total_credits), color: '#059669' },
             ].map(s => (
@@ -236,7 +271,14 @@ function RetailerDetail({ businessId, summaryRow }: { businessId: string; summar
           <div style={{ marginTop: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#6b7280', marginBottom: 4 }}>
               <span>Credit utilization</span>
-              <span style={{ fontWeight: 700, color: creditPct > 80 ? '#dc2626' : '#059669' }}>{creditPct.toFixed(0)}%</span>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                <span style={{ color: '#6b7280' }}>
+                  Available: <strong style={{ color: Number(balance.available_credit) >= 0 ? '#059669' : '#dc2626' }}>
+                    {fmt(Math.max(0, Number(balance.available_credit)))}
+                  </strong>
+                </span>
+                <span style={{ fontWeight: 700, color: creditPct > 80 ? '#dc2626' : '#059669' }}>{creditPct.toFixed(0)}%</span>
+              </div>
             </div>
             <div style={{ height: 8, background: '#f3f4f6', borderRadius: 4 }}>
               <div style={{ height: '100%', width: `${creditPct}%`, background: creditPct > 80 ? '#ef4444' : creditPct > 60 ? '#f59e0b' : '#10b981', borderRadius: 4, transition: 'width 0.4s' }} />
@@ -267,13 +309,14 @@ function RetailerDetail({ businessId, summaryRow }: { businessId: string; summar
         {tab === 'ledger' && <LedgerTab ledger={ledger || []} />}
       </div>
 
-      {showCreditModal && (
-        <CreditModal businessId={businessId} currentLimit={Number(balance?.credit_limit || 0)}
-          onClose={() => { setShowCreditModal(false); invalidate(); }} />
-      )}
       {showEditModal && (
-        <EditProfileModal profile={profile} businessId={businessId}
-          onClose={() => { setShowEditModal(false); invalidate(); }} />
+        <EditProfileModal
+          profile={profile}
+          businessId={businessId}
+          summaryRow={summaryRow}
+          onClose={() => { setShowEditModal(false); invalidate(); }}
+          onDeleted={onDeleted}
+        />
       )}
     </div>
   );
@@ -457,7 +500,12 @@ function ProfileTab({ profile }: { profile: any }) {
 }
 
 /* ── Edit Profile Modal (admin only) ─────────────────── */
-function EditProfileModal({ profile, businessId, onClose }: { profile: any; businessId: string; onClose: () => void }) {
+function EditProfileModal({
+  profile, businessId, summaryRow, onClose, onDeleted,
+}: {
+  profile: any; businessId: string; summaryRow: any;
+  onClose: () => void; onDeleted: () => void;
+}) {
   const toast = useToast();
   const qc = useQueryClient();
 
@@ -467,7 +515,7 @@ function EditProfileModal({ profile, businessId, onClose }: { profile: any; busi
   });
   const execs: any[] = execsData || [];
 
-  // Scalar fields
+  /* ── Form state ── */
   const [f, setF] = useState({
     name: profile.name || '',
     phone: profile.phone || '',
@@ -480,24 +528,29 @@ function EditProfileModal({ profile, businessId, onClose }: { profile: any; busi
     imfs_id_retailer: profile.imfs_id_retailer || '',
     assigned_sales_executive_id: profile.assigned_sales_executive_id || '',
     security_bank_name: profile.security_bank_name || '',
-    security_amount: profile.security_amount || '',
+    security_amount: profile.security_amount != null ? String(profile.security_amount) : '',
     security_cheque_dd_no: profile.security_cheque_dd_no || '',
     security_rtgs_utr: profile.security_rtgs_utr || '',
     security_deposit_date: profile.security_deposit_date ? profile.security_deposit_date.substring(0, 10) : '',
     blank_cheque_bank: profile.blank_cheque_bank || '',
     blank_cheque_no1: profile.blank_cheque_no1 || '',
     blank_cheque_no2: profile.blank_cheque_no2 || '',
+    credit_limit: profile.credit_limit != null ? String(profile.credit_limit) : '',
   });
 
-  // Address
   const addr0 = profile.address || {};
-  const [addr, setAddr] = useState({ street: addr0.street || '', city: addr0.city || '', state: addr0.state || '', pin: addr0.pin || '' });
+  const [addr, setAddr] = useState({
+    street: addr0.street || '', city: addr0.city || '',
+    state: addr0.state || '', pin: addr0.pin || '',
+  });
 
-  // Turnover
   const t0 = profile.turnover || {};
-  const [turnover, setTurnover] = useState({ y2526: t0.y2526 || '', y2425: t0.y2425 || '', y2324: t0.y2324 || '' });
+  const [turnover, setTurnover] = useState({
+    y2526: t0.y2526 != null ? String(t0.y2526) : '',
+    y2425: t0.y2425 != null ? String(t0.y2425) : '',
+    y2324: t0.y2324 != null ? String(t0.y2324) : '',
+  });
 
-  // Licences
   const fl0 = profile.fertilizer_licence || {};
   const pl0 = profile.pesticide_licence || {};
   const sl0 = profile.seed_licence || {};
@@ -505,99 +558,172 @@ function EditProfileModal({ profile, businessId, onClose }: { profile: any; busi
   const [pestLic, setPestLic] = useState({ no: pl0.no || '', issued_on: pl0.issued_on?.substring(0, 10) || '', expires_on: pl0.expires_on?.substring(0, 10) || '' });
   const [seedLic, setSeedLic] = useState({ no: sl0.no || '', issued_on: sl0.issued_on?.substring(0, 10) || '', expires_on: sl0.expires_on?.substring(0, 10) || '' });
 
-  // Business estimates
-  const est0 = profile.business_estimate || {};
   const EST_KEYS = ['bio_organic', 'ssp', 'specialty_liquid', 'water_soluble', 'mix_micro', 'pesticide_lakh', 'npk_complex', 'urea', 'dap', 'mop', 'ammonium_sulphate', 'seed_lakh'];
   const EST_LABELS: Record<string, string> = {
     bio_organic: 'Bio/Organic Fertilizer', ssp: 'S.S.P.', specialty_liquid: 'Speciality Liquid Fert.',
     water_soluble: 'Water Soluble Fert.', mix_micro: 'Mix Micro Nutrient', pesticide_lakh: 'Pesticide (Lakh ₹)',
     npk_complex: 'NPK Complex', urea: 'Urea', dap: 'DAP', mop: 'MOP', ammonium_sulphate: 'Ammonium Sulphate', seed_lakh: 'Seed (Lakh ₹)',
   };
+  const est0 = profile.business_estimate || {};
   const [est, setEst] = useState<Record<string, string>>(
     Object.fromEntries(EST_KEYS.map(k => [k, est0[k] != null ? String(est0[k]) : '']))
   );
 
-  const mutation = useMutation({
-    mutationFn: async () => api.patch(`/businesses/${businessId}`, {
-      ...f,
-      security_amount: f.security_amount ? Number(f.security_amount) : null,
-      assigned_sales_executive_id: f.assigned_sales_executive_id || null,
-      address: addr,
-      turnover: { y2526: turnover.y2526 ? Number(turnover.y2526) : null, y2425: turnover.y2425 ? Number(turnover.y2425) : null, y2324: turnover.y2324 ? Number(turnover.y2324) : null },
-      fertilizer_licence: fertLic,
-      pesticide_licence: pestLic,
-      seed_licence: seedLic,
-      business_estimate: Object.fromEntries(EST_KEYS.map(k => [k, est[k] ? Number(est[k]) : null])),
-    }),
-    onSuccess: () => { toast.success('Profile saved'); onClose(); },
+  /* ── Save mutation ── */
+  const sf = (k: string, v: string) => setF(p => ({ ...p, [k]: v }));
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      // Destructure credit_limit out of f so it doesn't go in the spread as a string
+      const { credit_limit: _cl, ...rest } = f;
+      const payload: Record<string, unknown> = {
+        ...rest,
+        security_amount: f.security_amount ? Number(f.security_amount) : null,
+        assigned_sales_executive_id: f.assigned_sales_executive_id || null,
+        address: addr,
+        turnover: {
+          y2526: turnover.y2526 ? Number(turnover.y2526) : null,
+          y2425: turnover.y2425 ? Number(turnover.y2425) : null,
+          y2324: turnover.y2324 ? Number(turnover.y2324) : null,
+        },
+        fertilizer_licence: fertLic,
+        pesticide_licence: pestLic,
+        seed_licence: seedLic,
+        business_estimate: Object.fromEntries(EST_KEYS.map(k => [k, est[k] ? Number(est[k]) : null])),
+      };
+      // If security_amount is set, backend auto-computes credit_limit (5×)
+      // Otherwise, send the manually entered credit_limit
+      if (!f.security_amount && f.credit_limit !== '') {
+        payload.credit_limit = Number(f.credit_limit);
+      }
+      return api.patch(`/businesses/${businessId}`, payload);
+    },
+    onSuccess: () => { toast.success('Profile saved successfully'); onClose(); },
     onError: (err: unknown) => {
       toast.error((err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to save');
     },
   });
 
-  const sf = (k: string, v: string) => setF(p => ({ ...p, [k]: v }));
+  /* ── Delete / Deactivate mutations ── */
+  const hasOrders = Number(summaryRow?.total_orders || 0) > 0;
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const inputStyle = { width: '100%', padding: '7px 10px', fontSize: 12, border: '1px solid #e5e7eb', borderRadius: 6, outline: 'none', boxSizing: 'border-box' as const };
-  const labelStyle = { fontSize: 11, fontWeight: 600, color: '#6b7280', display: 'block', marginBottom: 4 };
+  const hardDelete = useMutation({
+    mutationFn: async () => api.delete(`/businesses/${businessId}`),
+    onSuccess: () => {
+      toast.success(`"${profile.name}" deleted`);
+      qc.invalidateQueries({ queryKey: ['retailers'] });
+      onDeleted();
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.message || 'Failed to delete');
+    },
+  });
 
-  const Field = ({ label, value, onChange, type = 'text' }: { label: string; value: string; onChange: (v: string) => void; type?: string }) => (
-    <div style={{ marginBottom: 10 }}>
-      <label style={labelStyle}>{label}</label>
-      <input style={inputStyle} type={type} value={value} onChange={e => onChange(e.target.value)} />
-    </div>
-  );
+  const deactivate = useMutation({
+    mutationFn: async () => api.patch(`/businesses/${businessId}/deactivate`, {}),
+    onSuccess: () => {
+      toast.success(`"${profile.name}" deactivated`);
+      qc.invalidateQueries({ queryKey: ['retailers'] });
+      qc.invalidateQueries({ queryKey: ['retailer-detail', businessId] });
+      onClose();
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.message || 'Failed to deactivate');
+    },
+  });
 
-  const LicForm = ({ title, val, setVal }: { title: string; val: typeof fertLic; setVal: (v: typeof fertLic) => void }) => (
-    <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: '#059669', textTransform: 'uppercase', marginBottom: 6 }}>{title}</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-        <Field label="Licence No." value={val.no} onChange={v => setVal({ ...val, no: v })} />
-        <Field label="Issue Date" value={val.issued_on} onChange={v => setVal({ ...val, issued_on: v })} type="date" />
-        <Field label="Expiry Date" value={val.expires_on} onChange={v => setVal({ ...val, expires_on: v })} type="date" />
-      </div>
-    </div>
-  );
+  /* ── Styles (defined once here, not inside sub-components) ── */
+  const iS: React.CSSProperties = {
+    width: '100%', padding: '7px 10px', fontSize: 12,
+    border: '1px solid #e5e7eb', borderRadius: 6, outline: 'none', boxSizing: 'border-box',
+  };
+  const lS: React.CSSProperties = { fontSize: 11, fontWeight: 600, color: '#6b7280', display: 'block', marginBottom: 4 };
 
-  const [section, setSection] = useState<'firm' | 'business' | 'licences' | 'security' | 'estimates'>('firm');
-  const SECTIONS = [['firm', 'Firm Details'], ['business', 'Business'], ['licences', 'Licences'], ['security', 'Security Deposit'], ['estimates', 'Estimates']] as const;
+  const [section, setSection] = useState<'firm' | 'business' | 'licences' | 'security' | 'estimates' | 'danger'>('firm');
+  type SectionKey = 'firm' | 'business' | 'licences' | 'security' | 'estimates' | 'danger';
+  const SECTIONS: [SectionKey, string][] = [
+    ['firm', 'Firm Details'],
+    ['business', 'Business'],
+    ['licences', 'Licences'],
+    ['security', 'Security & Credit'],
+    ['estimates', 'Estimates'],
+    ['danger', '⚠ Danger Zone'],
+  ];
 
   return (
-    <Modal title={`Edit Profile — ${profile.name}`} onClose={onClose} size="lg"
+    <Modal
+      title={`Edit Profile — ${profile.name}`}
+      onClose={onClose}
+      size="lg"
       footer={
-        <>
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={() => mutation.mutate()} disabled={mutation.isPending}>
-            {mutation.isPending ? 'Saving…' : 'Save Changes'}
-          </button>
-        </>
-      }>
+        section !== 'danger' ? (
+          <>
+            <button className="btn-secondary" onClick={onClose}>Cancel</button>
+            <button className="btn-primary" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? 'Saving…' : 'Save Changes'}
+            </button>
+          </>
+        ) : <></>
+      }
+    >
       {/* Section tabs */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 18, borderBottom: '1px solid #e5e7eb', paddingBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 18, borderBottom: '1px solid #e5e7eb', paddingBottom: 10 }}>
         {SECTIONS.map(([key, label]) => (
           <button key={key} onClick={() => setSection(key)} style={{
-            padding: '6px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6, cursor: 'pointer', border: 'none',
-            background: section === key ? '#059669' : '#f3f4f6',
-            color: section === key ? '#fff' : '#6b7280',
+            padding: '6px 12px', fontSize: 12, fontWeight: 600, borderRadius: 6, cursor: 'pointer', border: 'none',
+            background: key === 'danger'
+              ? (section === key ? '#dc2626' : '#fef2f2')
+              : (section === key ? '#059669' : '#f3f4f6'),
+            color: key === 'danger'
+              ? (section === key ? '#fff' : '#dc2626')
+              : (section === key ? '#fff' : '#6b7280'),
           }}>{label}</button>
         ))}
       </div>
 
+      {/* ── Firm Details ── */}
       {section === 'firm' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <Field label="Firm Name" value={f.name} onChange={v => sf('name', v)} />
-          <Field label="District" value={f.district} onChange={v => sf('district', v)} />
-          <Field label="Mobile No." value={f.phone} onChange={v => sf('phone', v)} />
-          <Field label="Alternate Mobile" value={f.alternate_phone} onChange={v => sf('alternate_phone', v)} />
-          <div style={{ gridColumn: '1/-1' }}>
-            <Field label="Email" value={f.email} onChange={v => sf('email', v)} type="email" />
-          </div>
-          <Field label="Street Address" value={addr.street} onChange={v => setAddr(a => ({ ...a, street: v }))} />
-          <Field label="City" value={addr.city} onChange={v => setAddr(a => ({ ...a, city: v }))} />
-          <Field label="State" value={addr.state} onChange={v => setAddr(a => ({ ...a, state: v }))} />
-          <Field label="PIN Code" value={addr.pin} onChange={v => setAddr(a => ({ ...a, pin: v }))} />
           <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
-            <label style={labelStyle}>Assigned Sales Executive</label>
-            <select style={{ ...inputStyle }} value={f.assigned_sales_executive_id} onChange={e => sf('assigned_sales_executive_id', e.target.value)}>
+            <label style={lS}>Firm Name</label>
+            <input style={iS} value={f.name} onChange={e => sf('name', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>District</label>
+            <input style={iS} value={f.district} onChange={e => sf('district', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Mobile No.</label>
+            <input style={iS} value={f.phone} onChange={e => sf('phone', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Alternate Mobile</label>
+            <input style={iS} value={f.alternate_phone} onChange={e => sf('alternate_phone', e.target.value)} />
+          </div>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lS}>Email</label>
+            <input style={iS} type="email" value={f.email} onChange={e => sf('email', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Street Address</label>
+            <input style={iS} value={addr.street} onChange={e => setAddr(a => ({ ...a, street: e.target.value }))} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>City</label>
+            <input style={iS} value={addr.city} onChange={e => setAddr(a => ({ ...a, city: e.target.value }))} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>State</label>
+            <input style={iS} value={addr.state} onChange={e => setAddr(a => ({ ...a, state: e.target.value }))} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>PIN Code</label>
+            <input style={iS} value={addr.pin} onChange={e => setAddr(a => ({ ...a, pin: e.target.value }))} />
+          </div>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lS}>Assigned Sales Executive</label>
+            <select style={iS} value={f.assigned_sales_executive_id} onChange={e => sf('assigned_sales_executive_id', e.target.value)}>
               <option value="">— None —</option>
               {execs.map((e: any) => (
                 <option key={e.id} value={e.id}>{e.first_name} {e.last_name} ({e.email})</option>
@@ -607,71 +733,225 @@ function EditProfileModal({ profile, businessId, onClose }: { profile: any; busi
         </div>
       )}
 
+      {/* ── Business ── */}
       {section === 'business' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <Field label="PAN Number" value={f.pan_number} onChange={v => sf('pan_number', v)} />
-          <Field label="GST Reg. No." value={f.gstin} onChange={v => sf('gstin', v)} />
-          <Field label="IMFS ID (Wholesaler)" value={f.imfs_id_wholesaler} onChange={v => sf('imfs_id_wholesaler', v)} />
-          <Field label="IMFS ID (Retailer)" value={f.imfs_id_retailer} onChange={v => sf('imfs_id_retailer', v)} />
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>PAN Number</label>
+            <input style={iS} value={f.pan_number} onChange={e => sf('pan_number', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>GST Reg. No.</label>
+            <input style={iS} value={f.gstin} onChange={e => sf('gstin', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>IMFS ID (Wholesaler)</label>
+            <input style={iS} value={f.imfs_id_wholesaler} onChange={e => sf('imfs_id_wholesaler', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>IMFS ID (Retailer)</label>
+            <input style={iS} value={f.imfs_id_retailer} onChange={e => sf('imfs_id_retailer', e.target.value)} />
+          </div>
           <div style={{ gridColumn: '1/-1' }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#059669', textTransform: 'uppercase', marginBottom: 8 }}>Turnover (₹)</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-              <Field label="2025–26" value={turnover.y2526} onChange={v => setTurnover(t => ({ ...t, y2526: v }))} type="number" />
-              <Field label="2024–25" value={turnover.y2425} onChange={v => setTurnover(t => ({ ...t, y2425: v }))} type="number" />
-              <Field label="2023–24" value={turnover.y2324} onChange={v => setTurnover(t => ({ ...t, y2324: v }))} type="number" />
+              {(['y2526', 'y2425', 'y2324'] as const).map((yr, i) => (
+                <div key={yr} style={{ marginBottom: 10 }}>
+                  <label style={lS}>{['2025–26', '2024–25', '2023–24'][i]}</label>
+                  <input style={iS} type="number" value={turnover[yr]}
+                    onChange={e => setTurnover(t => ({ ...t, [yr]: e.target.value }))} />
+                </div>
+              ))}
             </div>
           </div>
         </div>
       )}
 
+      {/* ── Licences ── */}
       {section === 'licences' && (
         <div>
-          <LicForm title="Fertilizer Licence" val={fertLic} setVal={setFertLic} />
-          <LicForm title="Pesticide Licence" val={pestLic} setVal={setPestLic} />
-          <LicForm title="Seed Licence" val={seedLic} setVal={setSeedLic} />
+          {([
+            ['Fertilizer Licence', fertLic, setFertLic],
+            ['Pesticide Licence', pestLic, setPestLic],
+            ['Seed Licence', seedLic, setSeedLic],
+          ] as [string, typeof fertLic, (v: typeof fertLic) => void][]).map(([title, val, setVal]) => (
+            <div key={title} style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#059669', textTransform: 'uppercase', marginBottom: 8 }}>{title}</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+                <div style={{ marginBottom: 10 }}>
+                  <label style={lS}>Licence No.</label>
+                  <input style={iS} value={val.no} onChange={e => setVal({ ...val, no: e.target.value })} />
+                </div>
+                <div style={{ marginBottom: 10 }}>
+                  <label style={lS}>Issue Date</label>
+                  <input style={iS} type="date" value={val.issued_on} onChange={e => setVal({ ...val, issued_on: e.target.value })} />
+                </div>
+                <div style={{ marginBottom: 10 }}>
+                  <label style={lS}>Expiry Date</label>
+                  <input style={iS} type="date" value={val.expires_on} onChange={e => setVal({ ...val, expires_on: e.target.value })} />
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
+      {/* ── Security & Credit ── */}
       {section === 'security' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <Field label="Bank Name" value={f.security_bank_name} onChange={v => sf('security_bank_name', v)} />
           <div style={{ marginBottom: 10 }}>
-            <label style={labelStyle}>Amount (₹) — Security Deposit</label>
-            <input style={inputStyle} type="number" min={0} value={String(f.security_amount)}
+            <label style={lS}>Bank Name</label>
+            <input style={iS} value={f.security_bank_name} onChange={e => sf('security_bank_name', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Security Deposit Amount (₹)</label>
+            <input style={iS} type="number" min={0} value={f.security_amount}
               onChange={e => sf('security_amount', e.target.value)} />
           </div>
-          {/* Auto-derived credit limit */}
-          <div style={{ marginBottom: 10, gridColumn: '1/-1' }}>
-            <label style={labelStyle}>Credit Limit (auto = 5 × Security Deposit)</label>
-            <div style={{
-              padding: '8px 12px', background: '#f0fdf4', border: '1px solid #bbf7d0',
-              borderRadius: 6, fontSize: 14, fontWeight: 700,
-              color: f.security_amount ? '#059669' : '#9ca3af',
-            }}>
-              {f.security_amount && Number(f.security_amount) > 0
-                ? `₹${(Number(f.security_amount) * 5).toLocaleString('en-IN')}`
-                : '— enter deposit amount above'}
-            </div>
+          {/* Credit limit — auto if deposit set, manual otherwise */}
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            {f.security_amount && Number(f.security_amount) > 0 ? (
+              <>
+                <label style={lS}>Credit Limit — auto-computed (5 × Security Deposit)</label>
+                <div style={{
+                  padding: '8px 12px', background: '#f0fdf4', border: '1px solid #bbf7d0',
+                  borderRadius: 6, fontSize: 14, fontWeight: 700, color: '#059669',
+                }}>
+                  ₹{(Number(f.security_amount) * 5).toLocaleString('en-IN')}
+                </div>
+              </>
+            ) : (
+              <>
+                <label style={lS}>Credit Limit (₹) — set manually when no deposit</label>
+                <input style={iS} type="number" min={0} value={f.credit_limit}
+                  onChange={e => sf('credit_limit', e.target.value)} placeholder="e.g. 500000" />
+              </>
+            )}
           </div>
-          <Field label="Cheque / DD No." value={f.security_cheque_dd_no} onChange={v => sf('security_cheque_dd_no', v)} />
-          <Field label="RTGS (UTR) No." value={f.security_rtgs_utr} onChange={v => sf('security_rtgs_utr', v)} />
-          <Field label="Deposit Date" value={f.security_deposit_date} onChange={v => sf('security_deposit_date', v)} type="date" />
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Cheque / DD No.</label>
+            <input style={iS} value={f.security_cheque_dd_no} onChange={e => sf('security_cheque_dd_no', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>RTGS (UTR) No.</label>
+            <input style={iS} value={f.security_rtgs_utr} onChange={e => sf('security_rtgs_utr', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Deposit Date</label>
+            <input style={iS} type="date" value={f.security_deposit_date}
+              onChange={e => sf('security_deposit_date', e.target.value)} />
+          </div>
           <div />
           <div style={{ gridColumn: '1/-1' }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#059669', textTransform: 'uppercase', marginBottom: 8 }}>Blank Cheque Details</div>
           </div>
-          <Field label="Bank Name" value={f.blank_cheque_bank} onChange={v => sf('blank_cheque_bank', v)} />
-          <Field label="Cheque No. 1" value={f.blank_cheque_no1} onChange={v => sf('blank_cheque_no1', v)} />
-          <Field label="Cheque No. 2" value={f.blank_cheque_no2} onChange={v => sf('blank_cheque_no2', v)} />
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Bank Name</label>
+            <input style={iS} value={f.blank_cheque_bank} onChange={e => sf('blank_cheque_bank', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Cheque No. 1</label>
+            <input style={iS} value={f.blank_cheque_no1} onChange={e => sf('blank_cheque_no1', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lS}>Cheque No. 2</label>
+            <input style={iS} value={f.blank_cheque_no2} onChange={e => sf('blank_cheque_no2', e.target.value)} />
+          </div>
         </div>
       )}
 
-
+      {/* ── Estimates ── */}
       {section === 'estimates' && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
           {EST_KEYS.map(k => (
-            <Field key={k} label={EST_LABELS[k]} value={est[k]} onChange={v => setEst(e => ({ ...e, [k]: v }))} type="number" />
+            <div key={k} style={{ marginBottom: 10 }}>
+              <label style={lS}>{EST_LABELS[k]}</label>
+              <input style={iS} type="number" value={est[k]}
+                onChange={e => setEst(prev => ({ ...prev, [k]: e.target.value }))} />
+            </div>
           ))}
+        </div>
+      )}
+
+      {/* ── Danger Zone ── */}
+      {section === 'danger' && (
+        <div>
+          <div style={{
+            background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10,
+            padding: '16px 20px', marginBottom: 16,
+          }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: '#dc2626', marginBottom: 6 }}>
+              Deactivate Retailer
+            </div>
+            <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.6, marginBottom: 14 }}>
+              Marks <strong>{profile.name}</strong> as inactive. They will be hidden from active lists
+              but all orders, invoices, and ledger history are fully preserved. This can be reversed
+              by editing and re-activating the profile.
+            </div>
+            <button
+              onClick={() => deactivate.mutate()}
+              disabled={deactivate.isPending || !profile.is_active}
+              style={{
+                padding: '8px 20px', fontSize: 13, fontWeight: 700,
+                background: profile.is_active ? '#f59e0b' : '#d1d5db',
+                color: '#fff', border: 'none', borderRadius: 7, cursor: profile.is_active ? 'pointer' : 'not-allowed',
+              }}
+            >
+              {deactivate.isPending ? 'Deactivating…' : profile.is_active ? 'Deactivate Retailer' : 'Already Inactive'}
+            </button>
+          </div>
+
+          {!hasOrders && (
+            <div style={{
+              background: '#fef2f2', border: '2px solid #fca5a5', borderRadius: 10,
+              padding: '16px 20px',
+            }}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: '#dc2626', marginBottom: 6 }}>
+                Permanently Delete Retailer
+              </div>
+              <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.6, marginBottom: 14 }}>
+                <strong>{profile.name}</strong> has no orders and can be permanently deleted.
+                This action <strong style={{ color: '#dc2626' }}>cannot be undone</strong>.
+              </div>
+              {!confirmDelete ? (
+                <button
+                  onClick={() => setConfirmDelete(true)}
+                  style={{
+                    padding: '8px 20px', fontSize: 13, fontWeight: 700,
+                    background: '#dc2626', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer',
+                  }}
+                >
+                  Delete Permanently
+                </button>
+              ) : (
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: '#dc2626' }}>Are you sure?</span>
+                  <button
+                    onClick={() => setConfirmDelete(false)}
+                    style={{ padding: '7px 14px', fontSize: 12, fontWeight: 600, background: '#f3f4f6', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => hardDelete.mutate()}
+                    disabled={hardDelete.isPending}
+                    style={{ padding: '7px 16px', fontSize: 13, fontWeight: 700, background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                  >
+                    {hardDelete.isPending ? 'Deleting…' : 'Yes, Delete'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {hasOrders && (
+            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: '12px 16px' }}>
+              <div style={{ fontSize: 12, color: '#92400e' }}>
+                <strong>Permanent deletion is blocked</strong> — this retailer has existing orders.
+                Use Deactivate above to hide them from active workflows.
+              </div>
+            </div>
+          )}
         </div>
       )}
     </Modal>
@@ -837,28 +1117,175 @@ function LedgerTab({ ledger }: { ledger: any[] }) {
   );
 }
 
-/* ── Credit Limit Modal ─────────────────────────────── */
-function CreditModal({ businessId, currentLimit, onClose }: { businessId: string; currentLimit: number; onClose: () => void }) {
-  const [limit, setLimit] = useState(String(currentLimit));
-  const toast = useToast();
-  const mutation = useMutation({
-    mutationFn: async () => api.patch(`/finance/credit-limits/${businessId}`, { creditLimit: Number(limit) }),
-    onSuccess: () => { toast.success('Credit limit updated'); onClose(); },
-    onError: () => toast.error('Failed to update credit limit'),
-  });
-  return (
-    <Modal title="Edit Credit Limit" onClose={onClose} size="sm"
-      footer={<><button className="btn-secondary" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={() => mutation.mutate()} disabled={mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Update'}</button></>}>
-      <div className="field-group">
-        <label className="field-label">New Credit Limit (₹)</label>
-        <input className="form-input" type="number" min={0} value={limit} onChange={e => setLimit(e.target.value)} autoFocus />
-        <div className="field-hint">Current: ₹{currentLimit.toLocaleString('en-IN')}</div>
-      </div>
-    </Modal>
-  );
-}
 
 function StatusBadge({ status }: { status: string }) {
   const m: Record<string, string> = { pending: 'badge-amber', confirmed: 'badge-blue', processing: 'badge-blue', dispatched: 'badge-stone', delivered: 'badge-green', cancelled: 'badge-red' };
   return <span className={`badge ${m[status] || 'badge-stone'}`}>{status}</span>;
 }
+
+/* ── Add Retailer Modal ─────────────────────────────────── */
+function AddRetailerModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const toast = useToast();
+  const { data: execsData } = useQuery({
+    queryKey: ['sales-executives'],
+    queryFn: async () => (await api.get('/businesses/sales-executives')).data.data,
+  });
+  const execs: any[] = execsData || [];
+
+  const [f, setF] = useState({
+    name: '', type: 'retailer', phone: '', alternate_phone: '',
+    email: '', gstin: '', pan_number: '', district: '',
+    imfs_id_wholesaler: '', imfs_id_retailer: '',
+    assigned_sales_executive_id: '', credit_limit: '',
+  });
+  const [addr, setAddr] = useState({ street: '', city: '', state: '', pin: '' });
+
+  const sf = (k: string, v: string) => setF(p => ({ ...p, [k]: v }));
+
+  const mutation = useMutation({
+    mutationFn: async () => api.post('/businesses', {
+      ...f,
+      credit_limit: f.credit_limit ? Number(f.credit_limit) : 0,
+      assigned_sales_executive_id: f.assigned_sales_executive_id || null,
+      address: addr,
+    }),
+    onSuccess: (res: any) => {
+      toast.success(`Retailer "${f.name}" created successfully`);
+      onCreated(res.data.data.id);
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.message || 'Failed to create retailer');
+    },
+  });
+
+  const iStyle: React.CSSProperties = {
+    width: '100%', padding: '7px 10px', fontSize: 12,
+    border: '1px solid #e5e7eb', borderRadius: 6, outline: 'none', boxSizing: 'border-box',
+  };
+  const lStyle: React.CSSProperties = {
+    fontSize: 11, fontWeight: 600, color: '#6b7280', display: 'block', marginBottom: 4,
+  };
+
+  const [section, setSection] = useState<'basic' | 'address' | 'ids'>('basic');
+  const SECTIONS = [['basic', 'Basic Info'], ['address', 'Address'], ['ids', 'IDs & Assignment']] as const;
+
+  return (
+    <Modal
+      title="Add New Retailer"
+      onClose={onClose}
+      size="lg"
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button
+            className="btn-primary"
+            onClick={() => mutation.mutate()}
+            disabled={mutation.isPending || !f.name.trim()}
+          >
+            {mutation.isPending ? 'Creating…' : 'Create Retailer'}
+          </button>
+        </>
+      }
+    >
+      {/* Section tabs */}
+      <div style={{ display: 'flex', gap: 4, marginBottom: 18, borderBottom: '1px solid #e5e7eb', paddingBottom: 10 }}>
+        {SECTIONS.map(([key, label]) => (
+          <button key={key} onClick={() => setSection(key)} style={{
+            padding: '6px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6, cursor: 'pointer', border: 'none',
+            background: section === key ? '#059669' : '#f3f4f6',
+            color: section === key ? '#fff' : '#6b7280',
+          }}>{label}</button>
+        ))}
+      </div>
+
+      {section === 'basic' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lStyle}>Business / Firm Name <span style={{ color: '#dc2626' }}>*</span></label>
+            <input style={iStyle} type="text" value={f.name} onChange={e => sf('name', e.target.value)} autoFocus />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>Type</label>
+            <select style={iStyle} value={f.type} onChange={e => sf('type', e.target.value)}>
+              <option value="retailer">Retailer</option>
+              <option value="distributor">Distributor</option>
+            </select>
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>District</label>
+            <input style={iStyle} type="text" value={f.district} onChange={e => sf('district', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>Mobile No.</label>
+            <input style={iStyle} type="text" value={f.phone} onChange={e => sf('phone', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>Alternate Mobile</label>
+            <input style={iStyle} type="text" value={f.alternate_phone} onChange={e => sf('alternate_phone', e.target.value)} />
+          </div>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lStyle}>Email</label>
+            <input style={iStyle} type="email" value={f.email} onChange={e => sf('email', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>GSTIN</label>
+            <input style={iStyle} type="text" value={f.gstin} onChange={e => sf('gstin', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>PAN Number</label>
+            <input style={iStyle} type="text" value={f.pan_number} onChange={e => sf('pan_number', e.target.value)} />
+          </div>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lStyle}>Initial Credit Limit (₹)</label>
+            <input style={iStyle} type="number" min={0} value={f.credit_limit} onChange={e => sf('credit_limit', e.target.value)} placeholder="0" />
+          </div>
+        </div>
+      )}
+
+      {section === 'address' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lStyle}>Street Address</label>
+            <input style={iStyle} type="text" value={addr.street} onChange={e => setAddr(a => ({ ...a, street: e.target.value }))} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>City</label>
+            <input style={iStyle} type="text" value={addr.city} onChange={e => setAddr(a => ({ ...a, city: e.target.value }))} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>State</label>
+            <input style={iStyle} type="text" value={addr.state} onChange={e => setAddr(a => ({ ...a, state: e.target.value }))} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>PIN Code</label>
+            <input style={iStyle} type="text" value={addr.pin} onChange={e => setAddr(a => ({ ...a, pin: e.target.value }))} />
+          </div>
+        </div>
+      )}
+
+      {section === 'ids' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>IMFS ID (Wholesaler)</label>
+            <input style={iStyle} type="text" value={f.imfs_id_wholesaler} onChange={e => sf('imfs_id_wholesaler', e.target.value)} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={lStyle}>IMFS ID (Retailer)</label>
+            <input style={iStyle} type="text" value={f.imfs_id_retailer} onChange={e => sf('imfs_id_retailer', e.target.value)} />
+          </div>
+          <div style={{ gridColumn: '1/-1', marginBottom: 10 }}>
+            <label style={lStyle}>Assigned Sales Executive</label>
+            <select style={iStyle} value={f.assigned_sales_executive_id}
+              onChange={e => sf('assigned_sales_executive_id', e.target.value)}>
+              <option value="">— None —</option>
+              {execs.map((e: any) => (
+                <option key={e.id} value={e.id}>{e.first_name} {e.last_name} ({e.email})</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
